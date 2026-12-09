@@ -784,8 +784,8 @@
   function beginRest(){
     beginPhase('rest', pauseSeconds);
     updateLabels();
-    restCue();
-    if(navigator.vibrate){ navigator.vibrate(80); }
+    playSound(soundSelect.value);
+    if(navigator.vibrate){ navigator.vibrate(200); }
   }
 
   function nextPhase(){
