@@ -1,4 +1,4 @@
-var CACHE = 'oefeningentimer-v2';
+var CACHE = 'oefeningentimer-v4';
 var ASSETS = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', function(e){

@@ -21,6 +21,7 @@
     --muted:#94a3b8;
     --danger:#f43f5e;
     --ok:#34d399;
+    --rest:#f59e0b;
   }
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
   html,body{margin:0;height:100%;}
@@ -52,6 +53,7 @@
     transition:border-color .2s,background .2s;
   }
   .display.flash{border-color:var(--accent);background:#243b53;}
+  .display.rest{border-color:var(--rest);background:#2a2518;}
   .bigtime{
     font-size:84px;
     font-weight:700;
@@ -169,6 +171,18 @@
   }
   input:checked + .slider{background:var(--ok);}
   input:checked + .slider:before{transform:translateX(22px);}
+  input[type=range]{
+    -webkit-appearance:none;appearance:none;width:100%;height:6px;border-radius:4px;
+    background:var(--panel2);outline:none;margin-top:4px;
+  }
+  input[type=range]::-webkit-slider-thumb{
+    -webkit-appearance:none;appearance:none;width:22px;height:22px;border-radius:50%;
+    background:var(--accent2);cursor:pointer;
+  }
+  input[type=range]::-moz-range-thumb{
+    width:22px;height:22px;border:none;border-radius:50%;background:var(--accent2);cursor:pointer;
+  }
+  .sub{font-size:12.5px;color:var(--muted);margin-top:6px;}
 </style>
 </head>
 <body>
@@ -207,6 +221,22 @@
     </div>
 
     <div class="field">
+      <label>Voorbereidingstijd vooraf</label>
+      <div class="custom">
+        <input type="number" id="prepTime" min="0" max="300" value="10" style="width:90px;">
+        <span>seconden</span>
+      </div>
+    </div>
+
+    <div class="field">
+      <label>Rustpauze tussen oefeningen</label>
+      <div class="custom">
+        <input type="number" id="pauseTime" min="0" max="300" value="5" style="width:90px;">
+        <span>seconden</span>
+      </div>
+    </div>
+
+    <div class="field">
       <label>Geluid bij wissel</label>
       <div class="soundrow">
         <select id="soundSelect">
@@ -224,6 +254,34 @@
     </div>
 
     <div class="field">
+      <label>Muziek tijdens de sessie</label>
+      <div class="soundrow">
+        <select id="musicSelect">
+          <option value="geen">Geen</option>
+          <option value="ambient">Rustgevend (ambient)</option>
+          <option value="drone">Diepe meditatie (drone)</option>
+          <option value="ritme-zacht">Zacht ritme (cadans)</option>
+          <option value="ritme-stevig">Stevig ritme (cadans)</option>
+        </select>
+        <button class="testbtn" id="musicPreview" title="Voorbeluister">&#9654;</button>
+      </div>
+      <div class="sub">De muziek speelt door tijdens de hele sessie en wordt even zachter bij elk signaal.</div>
+    </div>
+
+    <div class="field">
+      <label>Tempo voor ritme (BPM)</label>
+      <div class="custom">
+        <input type="number" id="musicBpm" min="40" max="200" value="120" style="width:90px;">
+        <span>BPM</span>
+      </div>
+    </div>
+
+    <div class="field">
+      <label>Muziekvolume</label>
+      <input type="range" id="musicVolume" min="0" max="100" value="45">
+    </div>
+
+    <div class="field">
       <label>Aantal oefeningen (leeg = onbeperkt)</label>
       <div class="custom">
         <input type="number" id="roundLimit" min="1" max="99" placeholder="&#8734;" style="width:90px;">
@@ -234,7 +292,7 @@
     <div class="toggle">
       <div>
         <label for="countdownToggle">Aftellen laatste 3 sec</label>
-        <small>Zachte tikjes vlak voor de wissel</small>
+        <small>Zachte tikjes vlak voor elke wissel</small>
       </div>
       <label class="switch"><input type="checkbox" id="countdownToggle" checked><span class="slider"></span></label>
     </div>
@@ -263,8 +321,14 @@
   var presets = document.getElementById('presets');
   var customMin = document.getElementById('customMin');
   var customSec = document.getElementById('customSec');
+  var prepTime = document.getElementById('prepTime');
+  var pauseTime = document.getElementById('pauseTime');
   var soundSelect = document.getElementById('soundSelect');
   var testSound = document.getElementById('testSound');
+  var musicSelect = document.getElementById('musicSelect');
+  var musicPreview = document.getElementById('musicPreview');
+  var musicBpm = document.getElementById('musicBpm');
+  var musicVolume = document.getElementById('musicVolume');
   var roundLimit = document.getElementById('roundLimit');
   var countdownToggle = document.getElementById('countdownToggle');
   var wakeToggle = document.getElementById('wakeToggle');
@@ -272,11 +336,17 @@
 
   // ---- Status ----
   var intervalSeconds = 60;
+  var prepSeconds = 10;
+  var pauseSeconds = 5;
   var running = false;
-  var intervalStart = 0;      // performance.now() bij start van huidig interval
-  var round = 0;
+  var paused = false;
+  var phase = 'idle';       // 'prep' | 'work' | 'rest'
+  var phaseStart = 0;
+  var phaseDuration = 0;
+  var exerciseNum = 0;
   var tickHandle = null;
   var lastTickSecond = -1;
+  var pausedRemainingMs = 0;
   var wakeLock = null;
 
   // ---- Audio ----
@@ -319,7 +389,6 @@
     src.start(start);
   }
 
-  // Grote oosterse gong: diepe, inharmonische boventonen met lange nagalm en een aanslag
   function playGong(t){
     var base = 90;
     var partials = [
@@ -335,7 +404,6 @@
       var p = partials[i];
       tone(base * p[0], t, p[2], p[3], p[1]);
     }
-    // lichte toonbuiging van de grondtoon voor een "aangeslagen" gevoel
     var osc = audioCtx.createOscillator();
     var g = audioCtx.createGain();
     osc.type = 'sine';
@@ -346,12 +414,12 @@
     g.gain.exponentialRampToValueAtTime(0.0001, t + 5.0);
     osc.connect(g); g.connect(audioCtx.destination);
     osc.start(t); osc.stop(t + 5.1);
-    // aanslag
     noiseBurst(t, 0.18, 0.5);
   }
 
   function playSound(kind){
     ensureAudio();
+    duck();
     var t = audioCtx.currentTime + 0.02;
     switch(kind){
       case 'beep':
@@ -391,11 +459,195 @@
     }
   }
 
+  function restCue(){
+    ensureAudio();
+    duck();
+    var t = audioCtx.currentTime + 0.02;
+    tone(520, t, 0.18, 'sine', 0.3);
+    tone(390, t + 0.16, 0.26, 'sine', 0.3);
+  }
+
   function tick(){
     ensureAudio();
     var t = audioCtx.currentTime + 0.02;
     tone(660, t, 0.08, 'sine', 0.25);
   }
+
+  // ---- Muziek-engine (zelf gegenereerd, rechtenvrij) ----
+  var musicGain = null;
+  var musicVoices = [];
+  var schedHandle = null;
+  var step = 0;
+  var nextNoteTime = 0;
+  var secPerStep = 0;
+  var rhythmIntense = false;
+  var musicVol = 0.36;
+  var musicActive = false;
+  var previewActive = false;
+
+  function currentMusicVol(){
+    return (parseInt(musicVolume.value,10)||0)/100 * 0.8;
+  }
+
+  function duck(){
+    if(!musicActive || !musicGain) return;
+    var now = audioCtx.currentTime;
+    try{
+      musicGain.gain.cancelScheduledValues(now);
+      musicGain.gain.setValueAtTime(Math.max(0.0001, musicVol*0.3), now);
+      musicGain.gain.linearRampToValueAtTime(Math.max(0.0001, musicVol), now + 0.6);
+    }catch(e){}
+  }
+
+  function kick(t, vol){
+    var o = audioCtx.createOscillator();
+    var g = audioCtx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(120, t);
+    o.frequency.exponentialRampToValueAtTime(45, t + 0.12);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+    o.connect(g); g.connect(musicGain);
+    o.start(t); o.stop(t + 0.22);
+  }
+
+  function perc(t, dur, kind, vol){
+    var len = Math.floor(audioCtx.sampleRate * dur);
+    var buffer = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+    var data = buffer.getChannelData(0);
+    var shape = (kind === 'hat') ? 1 : 2;
+    for(var i=0;i<len;i++){ data[i] = (Math.random()*2-1) * Math.pow(1 - i/len, shape); }
+    var src = audioCtx.createBufferSource();
+    src.buffer = buffer;
+    var f = audioCtx.createBiquadFilter();
+    if(kind === 'hat'){ f.type = 'highpass'; f.frequency.value = 7000; }
+    else { f.type = 'bandpass'; f.frequency.value = 1500; }
+    var g = audioCtx.createGain(); g.gain.value = vol;
+    src.connect(f); f.connect(g); g.connect(musicGain);
+    src.start(t);
+  }
+
+  function bass(t, freq, dur, vol){
+    var o = audioCtx.createOscillator();
+    var g = audioCtx.createGain();
+    var f = audioCtx.createBiquadFilter();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(freq, t);
+    f.type = 'lowpass'; f.frequency.value = 500;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(f); f.connect(g); g.connect(musicGain);
+    o.start(t); o.stop(t + dur + 0.05);
+  }
+
+  function scheduleStep(s, t){
+    var root = 55; // A1
+    if(rhythmIntense){
+      if(s % 4 === 0) kick(t, 0.9);
+      if(s === 4 || s === 12) perc(t, 0.09, 'clap', 0.5);
+      if(s % 2 === 1) perc(t, 0.03, 'hat', 0.22);
+      if(s === 0 || s === 8) bass(t, root, 0.22, 0.5);
+      else if(s === 6) bass(t, root * 1.5, 0.12, 0.35);
+      else if(s === 14) bass(t, root * 1.335, 0.12, 0.35);
+    } else {
+      if(s === 0 || s === 8) kick(t, 0.65);
+      if(s % 4 === 2) perc(t, 0.03, 'hat', 0.16);
+      if(s === 0) bass(t, root, 0.4, 0.32);
+      else if(s === 8) bass(t, root * 1.5, 0.4, 0.28);
+    }
+  }
+
+  function scheduler(){
+    while(nextNoteTime < audioCtx.currentTime + 0.1){
+      scheduleStep(step, nextNoteTime);
+      nextNoteTime += secPerStep;
+      step = (step + 1) % 16;
+    }
+  }
+
+  function startRhythm(intense){
+    rhythmIntense = intense;
+    var bpm = Math.min(200, Math.max(40, parseInt(musicBpm.value,10) || 120));
+    secPerStep = (60 / bpm) / 4;
+    step = 0;
+    nextNoteTime = audioCtx.currentTime + 0.1;
+    schedHandle = setInterval(scheduler, 25);
+  }
+
+  function startAmbient(deep){
+    var now = audioCtx.currentTime;
+    var filter = audioCtx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = deep ? 600 : 1100;
+    filter.connect(musicGain);
+    var freqs = deep ? [55, 82.41, 110] : [110, 164.81, 220, 329.63];
+    var rates = [0.05, 0.07, 0.06, 0.08];
+    for(var i=0;i<freqs.length;i++){
+      var o = audioCtx.createOscillator();
+      o.type = (i % 2 === 0) ? 'sine' : 'triangle';
+      o.frequency.value = freqs[i] * (1 + i * 0.001);
+      var vg = audioCtx.createGain();
+      vg.gain.value = 0.16;
+      o.connect(vg); vg.connect(filter);
+      var lfo = audioCtx.createOscillator();
+      lfo.type = 'sine'; lfo.frequency.value = rates[i % rates.length];
+      var lg = audioCtx.createGain(); lg.gain.value = 0.1;
+      lfo.connect(lg); lg.connect(vg.gain);
+      o.start(now); lfo.start(now);
+      musicVoices.push(o); musicVoices.push(lfo);
+    }
+    var flfo = audioCtx.createOscillator();
+    flfo.type = 'sine'; flfo.frequency.value = 0.03;
+    var flg = audioCtx.createGain(); flg.gain.value = deep ? 200 : 400;
+    flfo.connect(flg); flg.connect(filter.frequency);
+    flfo.start(now);
+    musicVoices.push(flfo);
+  }
+
+  function musicStart(){
+    var style = musicSelect.value;
+    if(style === 'geen') return;
+    ensureAudio();
+    if(!musicGain){ musicGain = audioCtx.createGain(); musicGain.connect(audioCtx.destination); }
+    musicVol = currentMusicVol();
+    musicGain.gain.cancelScheduledValues(audioCtx.currentTime);
+    musicGain.gain.setValueAtTime(Math.max(0.0001, musicVol), audioCtx.currentTime);
+    musicActive = true;
+    if(style === 'ambient'){ startAmbient(false); }
+    else if(style === 'drone'){ startAmbient(true); }
+    else if(style === 'ritme-zacht'){ startRhythm(false); }
+    else if(style === 'ritme-stevig'){ startRhythm(true); }
+  }
+
+  function musicStop(){
+    musicActive = false;
+    if(schedHandle){ clearInterval(schedHandle); schedHandle = null; }
+    for(var i=0;i<musicVoices.length;i++){
+      try{ musicVoices[i].stop(); }catch(e){}
+    }
+    musicVoices = [];
+    if(musicGain){
+      var now = audioCtx.currentTime;
+      try{
+        musicGain.gain.cancelScheduledValues(now);
+        musicGain.gain.setValueAtTime(musicGain.gain.value, now);
+        musicGain.gain.linearRampToValueAtTime(0.0001, now + 0.3);
+      }catch(e){}
+    }
+  }
+
+  function musicRestart(){
+    if(musicActive || previewActive){
+      var wasPreview = previewActive;
+      musicStop();
+      musicStart();
+      previewActive = wasPreview;
+    }
+  }
+
+  function resetPreviewIcon(){ musicPreview.innerHTML = '&#9654;'; }
 
   // ---- Weergave ----
   function fmt(sec){
@@ -408,11 +660,35 @@
   function updateIdleDisplay(){
     bigtime.textContent = fmt(intervalSeconds);
     progressBar.style.width = '0%';
+    display.classList.remove('rest');
   }
 
-  function flash(){
-    display.classList.add('flash');
-    setTimeout(function(){ display.classList.remove('flash'); }, 450);
+  function flash(cls){
+    var c = cls || 'flash';
+    display.classList.add(c);
+    setTimeout(function(){ display.classList.remove(c); }, 450);
+  }
+
+  function updateLabels(){
+    var limit = parseInt(roundLimit.value,10);
+    var totalTxt = limit ? (' van ' + limit) : '';
+    if(phase === 'prep'){
+      stateEl.textContent = 'Maak je klaar';
+      roundEl.textContent = 'Zo beginnen we';
+      display.classList.remove('rest');
+    } else if(phase === 'work'){
+      stateEl.textContent = 'Bezig';
+      roundEl.textContent = 'Oefening ' + exerciseNum + totalTxt;
+      display.classList.remove('rest');
+    } else if(phase === 'rest'){
+      stateEl.textContent = 'Rust';
+      if(limit && exerciseNum >= limit){
+        roundEl.textContent = 'Rust';
+      } else {
+        roundEl.textContent = 'Rust, daarna oefening ' + (exerciseNum + 1) + totalTxt;
+      }
+      display.classList.add('rest');
+    }
   }
 
   // ---- Interval-logica ----
@@ -430,7 +706,6 @@
     var total = m*60 + s;
     if(total < 1) total = 1;
     intervalSeconds = total;
-    // deselecteer presets
     var chips = presets.querySelectorAll('.chip');
     for(var i=0;i<chips.length;i++){ chips[i].classList.remove('active'); }
     updateIdleDisplay();
@@ -442,7 +717,12 @@
     try{
       localStorage.setItem(SKEY, JSON.stringify({
         interval: intervalSeconds,
+        prep: parseInt(prepTime.value,10) || 0,
+        pause: parseInt(pauseTime.value,10) || 0,
         sound: soundSelect.value,
+        music: musicSelect.value,
+        bpm: parseInt(musicBpm.value,10) || 120,
+        musicVol: parseInt(musicVolume.value,10) || 0,
         countdown: countdownToggle.checked,
         wake: wakeToggle.checked,
         limit: roundLimit.value
@@ -455,9 +735,14 @@
       if(!raw) return;
       var data = JSON.parse(raw);
       if(typeof data.sound === 'string'){ soundSelect.value = data.sound; }
+      if(typeof data.music === 'string'){ musicSelect.value = data.music; }
+      if(typeof data.bpm === 'number'){ musicBpm.value = data.bpm; }
+      if(typeof data.musicVol === 'number'){ musicVolume.value = data.musicVol; }
       if(typeof data.countdown === 'boolean'){ countdownToggle.checked = data.countdown; }
       if(typeof data.wake === 'boolean'){ wakeToggle.checked = data.wake; }
       if(typeof data.limit === 'string'){ roundLimit.value = data.limit; }
+      if(typeof data.prep === 'number'){ prepTime.value = data.prep; }
+      if(typeof data.pause === 'number'){ pauseTime.value = data.pause; }
       if(typeof data.interval === 'number' && data.interval > 0){
         intervalSeconds = data.interval;
         customMin.value = Math.floor(data.interval / 60);
@@ -474,49 +759,72 @@
     }catch(e){}
   }
 
+  // ---- Fasen ----
+  function beginPhase(name, dur){
+    phase = name;
+    phaseDuration = dur;
+    phaseStart = performance.now();
+    lastTickSecond = -1;
+  }
+
+  function beginPrep(){
+    beginPhase('prep', prepSeconds);
+    updateLabels();
+  }
+
+  function beginWork(num){
+    exerciseNum = num;
+    beginPhase('work', intervalSeconds);
+    updateLabels();
+    playSound(soundSelect.value);
+    flash('flash');
+    if(navigator.vibrate){ navigator.vibrate(200); }
+  }
+
+  function beginRest(){
+    beginPhase('rest', pauseSeconds);
+    updateLabels();
+    restCue();
+    if(navigator.vibrate){ navigator.vibrate(80); }
+  }
+
+  function nextPhase(){
+    var limit = parseInt(roundLimit.value,10);
+    if(phase === 'prep'){
+      beginWork(1);
+    } else if(phase === 'work'){
+      if(limit && exerciseNum >= limit){
+        finish();
+      } else if(pauseSeconds > 0){
+        beginRest();
+      } else {
+        beginWork(exerciseNum + 1);
+      }
+    } else if(phase === 'rest'){
+      beginWork(exerciseNum + 1);
+    }
+  }
+
   function loop(){
     var now = performance.now();
-    var elapsed = (now - intervalStart) / 1000;
-    var remaining = Math.ceil(intervalSeconds - elapsed);
+    var elapsed = (now - phaseStart) / 1000;
+    var remaining = Math.ceil(phaseDuration - elapsed);
     if(remaining < 0) remaining = 0;
 
     bigtime.textContent = fmt(remaining);
-    var pct = Math.min(100, (elapsed / intervalSeconds) * 100);
+    var pct = phaseDuration > 0 ? Math.min(100, (elapsed / phaseDuration) * 100) : 100;
     progressBar.style.width = pct + '%';
 
-    // aftel-tikjes
     if(countdownToggle.checked){
-      var wholeRemaining = Math.ceil(intervalSeconds - elapsed);
-      if(wholeRemaining <= 3 && wholeRemaining >= 1 && wholeRemaining !== lastTickSecond){
-        lastTickSecond = wholeRemaining;
+      var wr = Math.ceil(phaseDuration - elapsed);
+      if(wr <= 3 && wr >= 1 && wr !== lastTickSecond){
+        lastTickSecond = wr;
         tick();
       }
     }
 
-    // wissel
-    if(elapsed >= intervalSeconds){
-      playSound(soundSelect.value);
-      flash();
-      if(navigator.vibrate){ navigator.vibrate(200); }
-      round++;
-      lastTickSecond = -1;
-      intervalStart += intervalSeconds * 1000;
-
-      var limit = parseInt(roundLimit.value,10);
-      if(limit && round >= limit){
-        finish();
-        return;
-      }
-      updateRoundLabel();
-    }
-  }
-
-  function updateRoundLabel(){
-    var limit = parseInt(roundLimit.value,10);
-    if(limit){
-      roundEl.textContent = 'Oefening ' + (round+1) + ' van ' + limit;
-    } else {
-      roundEl.textContent = 'Oefening ' + (round+1);
+    if(elapsed >= phaseDuration){
+      nextPhase();
     }
   }
 
@@ -534,7 +842,7 @@
   }
 
   document.addEventListener('visibilitychange', function(){
-    if(document.visibilityState === 'visible' && running && wakeToggle.checked && !wakeLock){
+    if(document.visibilityState === 'visible' && running && !paused && wakeToggle.checked && !wakeLock){
       requestWake();
     }
   });
@@ -542,41 +850,42 @@
   function start(){
     ensureAudio();
     running = true;
-    round = 0;
-    lastTickSecond = -1;
-    intervalStart = performance.now();
+    paused = false;
+    prepSeconds = Math.max(0, parseInt(prepTime.value,10) || 0);
+    pauseSeconds = Math.max(0, parseInt(pauseTime.value,10) || 0);
     startBtn.textContent = 'Pauze';
     startBtn.classList.remove('primary');
     stopBtn.disabled = false;
-    stateEl.textContent = 'Bezig';
-    updateRoundLabel();
+    if(previewActive){ musicStop(); previewActive = false; resetPreviewIcon(); }
+    musicStart();
     requestWake();
-    // startsignaal
-    playSound(soundSelect.value);
-    flash();
+    if(prepSeconds > 0){
+      beginPrep();
+    } else {
+      beginWork(1);
+    }
     tickHandle = setInterval(loop, 200);
   }
-
-  var paused = false;
-  var pausedRemainingMs = 0;
 
   function pause(){
     paused = true;
     clearInterval(tickHandle);
     tickHandle = null;
-    pausedRemainingMs = intervalSeconds*1000 - (performance.now() - intervalStart);
+    pausedRemainingMs = phaseDuration*1000 - (performance.now() - phaseStart);
     startBtn.textContent = 'Hervat';
     startBtn.classList.add('primary');
     stateEl.textContent = 'Gepauzeerd';
+    musicStop();
     releaseWake();
   }
 
   function resume(){
     paused = false;
-    intervalStart = performance.now() - (intervalSeconds*1000 - pausedRemainingMs);
+    phaseStart = performance.now() - (phaseDuration*1000 - pausedRemainingMs);
     startBtn.textContent = 'Pauze';
     startBtn.classList.remove('primary');
-    stateEl.textContent = 'Bezig';
+    updateLabels();
+    musicStart();
     requestWake();
     tickHandle = setInterval(loop, 200);
   }
@@ -584,6 +893,7 @@
   function stop(){
     running = false;
     paused = false;
+    phase = 'idle';
     clearInterval(tickHandle);
     tickHandle = null;
     startBtn.textContent = 'Start';
@@ -591,12 +901,15 @@
     stopBtn.disabled = true;
     stateEl.textContent = 'Klaar om te starten';
     roundEl.textContent = '';
+    musicStop();
     releaseWake();
     updateIdleDisplay();
   }
 
   function finish(){
     running = false;
+    paused = false;
+    phase = 'idle';
     clearInterval(tickHandle);
     tickHandle = null;
     startBtn.textContent = 'Start';
@@ -604,8 +917,8 @@
     stopBtn.disabled = true;
     stateEl.textContent = 'Klaar!';
     roundEl.textContent = 'Alle oefeningen gedaan';
+    musicStop();
     releaseWake();
-    // afsluitsignaal
     playSound('chime');
     updateIdleDisplay();
   }
@@ -632,10 +945,41 @@
   customMin.addEventListener('input', function(){ if(!running){ readCustom(); saveSettings(); } });
   customSec.addEventListener('input', function(){ if(!running){ readCustom(); saveSettings(); } });
 
+  prepTime.addEventListener('input', saveSettings);
+  pauseTime.addEventListener('input', saveSettings);
   soundSelect.addEventListener('change', saveSettings);
   countdownToggle.addEventListener('change', saveSettings);
   wakeToggle.addEventListener('change', saveSettings);
   roundLimit.addEventListener('input', saveSettings);
+
+  musicSelect.addEventListener('change', function(){
+    saveSettings();
+    if(musicSelect.value === 'geen'){
+      musicStop(); previewActive = false; resetPreviewIcon();
+    } else {
+      musicRestart();
+    }
+  });
+  musicBpm.addEventListener('input', function(){ saveSettings(); musicRestart(); });
+  musicVolume.addEventListener('input', function(){
+    saveSettings();
+    musicVol = currentMusicVol();
+    if(musicGain && musicActive){
+      try{
+        musicGain.gain.cancelScheduledValues(audioCtx.currentTime);
+        musicGain.gain.setValueAtTime(Math.max(0.0001, musicVol), audioCtx.currentTime);
+      }catch(e){}
+    }
+  });
+
+  musicPreview.addEventListener('click', function(){
+    if(previewActive){
+      musicStop(); previewActive = false; resetPreviewIcon();
+    } else {
+      if(musicSelect.value === 'geen'){ return; }
+      musicStart(); previewActive = true; musicPreview.innerHTML = '&#9632;';
+    }
+  });
 
   testSound.addEventListener('click', function(){ playSound(soundSelect.value); });
 
