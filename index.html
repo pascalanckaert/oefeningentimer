@@ -169,7 +169,6 @@
   }
   input:checked + .slider{background:var(--ok);}
   input:checked + .slider:before{transform:translateX(22px);}
-  .hint{font-size:12.5px;color:var(--muted);text-align:center;margin-top:18px;line-height:1.5;}
 </style>
 </head>
 <body>
@@ -215,6 +214,7 @@
           <option value="beep">Piep</option>
           <option value="double">Dubbele piep</option>
           <option value="gong">Gong</option>
+          <option value="biggong">Grote gong (oosters)</option>
           <option value="whistle">Fluit</option>
           <option value="block">Houtblok</option>
           <option value="chime">Klokkenspel</option>
@@ -247,11 +247,6 @@
       <label class="switch"><input type="checkbox" id="wakeToggle" checked><span class="slider"></span></label>
     </div>
   </details>
-
-  <div class="hint">
-    Tip: voeg deze pagina via het browsermenu toe aan je startscherm<br>
-    om de timer als app te gebruiken.
-  </div>
 
 <script>
 (function(){
@@ -324,6 +319,37 @@
     src.start(start);
   }
 
+  // Grote oosterse gong: diepe, inharmonische boventonen met lange nagalm en een aanslag
+  function playGong(t){
+    var base = 90;
+    var partials = [
+      [1.00, 0.55, 5.0, 'sine'],
+      [2.01, 0.30, 4.2, 'sine'],
+      [2.77, 0.24, 3.6, 'sine'],
+      [3.95, 0.17, 2.9, 'sine'],
+      [5.14, 0.12, 2.3, 'sine'],
+      [6.83, 0.09, 1.8, 'triangle'],
+      [9.10, 0.06, 1.4, 'triangle']
+    ];
+    for(var i=0;i<partials.length;i++){
+      var p = partials[i];
+      tone(base * p[0], t, p[2], p[3], p[1]);
+    }
+    // lichte toonbuiging van de grondtoon voor een "aangeslagen" gevoel
+    var osc = audioCtx.createOscillator();
+    var g = audioCtx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(base * 1.015, t);
+    osc.frequency.exponentialRampToValueAtTime(base * 0.97, t + 3.0);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.35, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 5.0);
+    osc.connect(g); g.connect(audioCtx.destination);
+    osc.start(t); osc.stop(t + 5.1);
+    // aanslag
+    noiseBurst(t, 0.18, 0.5);
+  }
+
   function playSound(kind){
     ensureAudio();
     var t = audioCtx.currentTime + 0.02;
@@ -339,6 +365,9 @@
         tone(130, t, 1.4, 'sine', 0.6);
         tone(196, t, 1.2, 'sine', 0.3);
         tone(261, t, 1.0, 'triangle', 0.15);
+        break;
+      case 'biggong':
+        playGong(t);
         break;
       case 'whistle':
         tone(1600, t, 0.5, 'sine', 0.4);
@@ -405,6 +434,44 @@
     var chips = presets.querySelectorAll('.chip');
     for(var i=0;i<chips.length;i++){ chips[i].classList.remove('active'); }
     updateIdleDisplay();
+  }
+
+  // ---- Instellingen onthouden ----
+  var SKEY = 'oefeningentimer-settings';
+  function saveSettings(){
+    try{
+      localStorage.setItem(SKEY, JSON.stringify({
+        interval: intervalSeconds,
+        sound: soundSelect.value,
+        countdown: countdownToggle.checked,
+        wake: wakeToggle.checked,
+        limit: roundLimit.value
+      }));
+    }catch(e){}
+  }
+  function loadSettings(){
+    try{
+      var raw = localStorage.getItem(SKEY);
+      if(!raw) return;
+      var data = JSON.parse(raw);
+      if(typeof data.sound === 'string'){ soundSelect.value = data.sound; }
+      if(typeof data.countdown === 'boolean'){ countdownToggle.checked = data.countdown; }
+      if(typeof data.wake === 'boolean'){ wakeToggle.checked = data.wake; }
+      if(typeof data.limit === 'string'){ roundLimit.value = data.limit; }
+      if(typeof data.interval === 'number' && data.interval > 0){
+        intervalSeconds = data.interval;
+        customMin.value = Math.floor(data.interval / 60);
+        customSec.value = data.interval % 60;
+        var chips = presets.querySelectorAll('.chip');
+        for(var i=0;i<chips.length;i++){
+          if(parseInt(chips[i].getAttribute('data-sec'),10) === data.interval){
+            chips[i].classList.add('active');
+          } else {
+            chips[i].classList.remove('active');
+          }
+        }
+      }
+    }catch(e){}
   }
 
   function loop(){
@@ -559,15 +626,22 @@
     for(var i=0;i<chips.length;i++){ chips[i].classList.remove('active'); }
     chip.classList.add('active');
     readInterval();
+    saveSettings();
   });
 
-  customMin.addEventListener('input', function(){ if(!running) readCustom(); });
-  customSec.addEventListener('input', function(){ if(!running) readCustom(); });
+  customMin.addEventListener('input', function(){ if(!running){ readCustom(); saveSettings(); } });
+  customSec.addEventListener('input', function(){ if(!running){ readCustom(); saveSettings(); } });
+
+  soundSelect.addEventListener('change', saveSettings);
+  countdownToggle.addEventListener('change', saveSettings);
+  wakeToggle.addEventListener('change', saveSettings);
+  roundLimit.addEventListener('input', saveSettings);
 
   testSound.addEventListener('click', function(){ playSound(soundSelect.value); });
 
-  // init
-  readInterval();
+  // init: bewaarde instellingen laden
+  loadSettings();
+  updateIdleDisplay();
 })();
 
 // Service worker registreren (voor offline gebruik)
