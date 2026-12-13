@@ -347,17 +347,18 @@
   // Speelt het gekozen wisselgeluid (optioneel meerdere keren)
   function playCue(name, times){
     ensureAudio();
-    duck();
     var url = SOUND_FILES[name] || SOUND_FILES.gong;
     loadBuffer(url).then(function(buf){
       var n = times || 1;
       var gap = Math.min(buf.duration, 1.1);
+      var total = buf.duration + (n - 1) * gap;
+      duck(total);
       for(var i=0;i<n;i++){
         var src = audioCtx.createBufferSource();
         src.buffer = buf;
         var g = audioCtx.createGain(); g.gain.value = 0.95;
         src.connect(g); g.connect(audioCtx.destination);
-        src.start(audioCtx.currentTime + 0.02 + i * gap);
+        src.start(audioCtx.currentTime + 0.08 + i * gap);
       }
     }).catch(function(){});
   }
@@ -370,7 +371,7 @@
   var musicVol = 0.36;
 
   function currentMusicVol(){ return (parseInt(musicVolume.value,10)||0)/100 * 0.8; }
-  function musicBase(){ return musicVol * (phase === 'rest' ? 0.35 : 1); }
+  function musicBase(){ return musicVol * (phase === 'rest' ? 0.18 : 1); }
 
   function applyMusicLevel(){
     if(!musicGain || !musicActive) return;
@@ -382,14 +383,18 @@
     }catch(e){}
   }
 
-  function duck(){
+  function duck(holdSec){
     if(!musicActive || !musicGain) return;
     var now = audioCtx.currentTime;
     var base = musicBase();
+    var low = Math.max(0.0001, base * 0.06);
+    var hold = (holdSec && holdSec > 0) ? holdSec : 1.0;
     try{
       musicGain.gain.cancelScheduledValues(now);
-      musicGain.gain.setValueAtTime(Math.max(0.0001, base * 0.3), now);
-      musicGain.gain.linearRampToValueAtTime(Math.max(0.0001, base), now + 0.8);
+      musicGain.gain.setValueAtTime(Math.max(0.0001, musicGain.gain.value), now);
+      musicGain.gain.linearRampToValueAtTime(low, now + 0.05);
+      musicGain.gain.setValueAtTime(low, now + hold);
+      musicGain.gain.linearRampToValueAtTime(Math.max(0.0001, base), now + hold + 0.6);
     }catch(e){}
   }
 

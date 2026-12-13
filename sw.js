@@ -1,4 +1,4 @@
-var CACHE = 'oefeningentimer-v7';
+var CACHE = 'oefeningentimer-v8';
 var ASSETS = [
   './', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
   'sounds/gong.mp3', 'sounds/bell.mp3', 'sounds/paging.mp3', 'sounds/horn.mp3',
